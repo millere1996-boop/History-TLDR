@@ -85,6 +85,11 @@ section{flex:1;min-height:0;display:flex;flex-direction:column}
 #mnote{margin:0;font-size:12px;color:var(--mut)}
 #myl{font:700 22px Newsreader,Georgia,serif}
 .leaflet-tooltip{font:12px "IBM Plex Sans Condensed",sans-serif}
+#map{background:var(--sea)}
+:root{--sea:#cfe0ea;--land:#efece4;--coast:#a9b6c0;--grid:#b6c9d6}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--sea:#16222e;--land:#2b3a4a;--coast:#3d4f61;--grid:#223445}}
+:root[data-theme="dark"]{--sea:#16222e;--land:#2b3a4a;--coast:#3d4f61;--grid:#223445}
+.cont{color:var(--mut);font:600 11px "IBM Plex Sans Condensed",sans-serif;letter-spacing:.14em;text-align:center;opacity:.85}
 </style>
 </head>
 <body>
@@ -392,7 +397,7 @@ load.then(d => { ALL = normalize(d); restore(); controls(); route(); })
 'use strict';
 const $ = s => document.querySelector(s);
 const MIN = -3500, MAX = 2025;
-let map, group, ready = false, year = 1500, timer = 0, tileFail = false;
+let map, group, ready = false, year = 1500, timer = 0, landFail = false;
 
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v.slice(4, -1)).trim() || '#888';
 const hue = o => `hsl(${(o.id * 47) % 360},60%,45%)`;
@@ -407,18 +412,39 @@ function radius(kf, y) {
 const popup = o => `<b>${o.n}</b><br>${o.p ? HH.fy(o.s) + '–' + HH.fy(o.e) : HH.fy(o.s)}<br>${o.f}<br>` +
   `<a href="https://en.wikipedia.org/wiki/${encodeURI(o.w || o.n.replace(/ /g, '_'))}" target="_blank" rel="noopener">Wikipedia</a>`;
 
+const LAND = [
+  'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_land.geojson',
+  'https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@master/geojson/ne_110m_land.geojson'
+];
+async function loadLand(cv) {
+  for (const u of LAND) {
+    try {
+      const r = await fetch(u);
+      if (!r.ok) continue;
+      L.geoJSON(await r.json(), { interactive: false, style: { color: cv('--coast'), weight: 1, fillColor: cv('--land'), fillOpacity: 1 } }).addTo(map).bringToBack();
+      return;
+    } catch (e) { /* try the next source */ }
+  }
+  landFail = true;
+  draw();
+}
+
 function init() {
   if (typeof L === 'undefined') {
     $('#map').innerHTML = '<p class="note" style="padding:16px">The map needs map tiles from the internet, so it only works on the live site, not in this preview.</p>';
     return false;
   }
-  map = L.map('map', { worldCopyJump: true, zoomControl: false, minZoom: 2 }).setView([35, 30], 3);
+  map = L.map('map', { worldCopyJump: true, zoomControl: false, minZoom: 2, maxZoom: 7 }).setView([35, 30], 3);
   L.control.zoom({ position: 'topright' }).addTo(map);
-  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-  // CARTO basemaps (OpenStreetMap data) load without a Referer header, so they also work when the page is opened as a local file.
-  L.tileLayer(`https://{s}.basemaps.cartocdn.com/${dark ? 'dark_all' : 'light_all'}/{z}/{x}/{y}{r}.png`,
-    { subdomains: 'abcd', minZoom: 2, maxZoom: 12, attribution: '© OpenStreetMap contributors © CARTO' })
-    .on('tileerror', () => { if (!tileFail) { tileFail = true; draw(); } }).addTo(map);
+  const cv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  map.attributionControl.addAttribution('Coastlines: Natural Earth');
+  // No map-tile service: a lat/lon grid, continent labels, and coastlines fetched from a free public dataset.
+  const grid = { color: cv('--grid'), weight: 1, interactive: false };
+  for (let lon = -180; lon <= 180; lon += 30) L.polyline([[-80, lon], [80, lon]], grid).addTo(map);
+  for (let lat = -60; lat <= 60; lat += 30) L.polyline([[lat, -180], [lat, 180]], grid).addTo(map);
+  [['EUROPE', 52, 15], ['ASIA', 46, 90], ['AFRICA', 5, 20], ['NORTH AMERICA', 46, -100], ['SOUTH AMERICA', -15, -60], ['OCEANIA', -25, 135]].forEach(([n, la, lo]) =>
+    L.marker([la, lo], { interactive: false, icon: L.divIcon({ className: 'cont', html: n, iconSize: [120, 16], iconAnchor: [60, 8] }) }).addTo(map));
+  loadLand(cv);
   group = L.layerGroup().addTo(map);
   const j = HH.JUMPS[HH.start()];
   year = j ? Math.round((j[0] + j[1]) / 2) : 1500;
@@ -456,7 +482,7 @@ function draw() {
     }
   });
   $('#mnote').textContent = `${nc} civilization${nc === 1 ? '' : 's'}, ${np} ${np === 1 ? 'person' : 'people'}, ${ne} event${ne === 1 ? '' : 's'} in view` +
-    (tileFail ? '. Map tiles did not load; try the live site.' : '');
+    (landFail ? '. Coastlines did not load; positions are still correct.' : '');
 }
 
 function set(y) {
